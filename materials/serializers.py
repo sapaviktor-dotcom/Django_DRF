@@ -6,7 +6,7 @@ from .models import Course, Lesson
 class LessonSerializer(serializers.ModelSerializer):
     class Meta:
         model = Lesson
-        fields = ['id', 'title', 'description', 'preview', 'video_link', 'course']
+        fields = ['id', 'title', 'description', 'preview', 'video_url', 'course']
 
 
 # Затем для Курса, и теперь мы можем использовать LessonSerializer
