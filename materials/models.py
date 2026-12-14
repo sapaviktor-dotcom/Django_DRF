@@ -21,7 +21,7 @@ class Lesson(models.Model):
     title = models.CharField(max_length=200)
     description = models.TextField(blank=True, null=True)
     preview = models.ImageField(upload_to='lessons/', blank=True, null=True)
-    video_link = models.URLField(blank=True, null=True)
+    video_url = models.URLField(blank=True, null=True)
     course = models.ForeignKey(
         Course,
         on_delete=models.CASCADE,
