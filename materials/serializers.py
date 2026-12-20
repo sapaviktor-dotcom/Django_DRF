@@ -11,10 +11,13 @@ class LessonSerializer(serializers.ModelSerializer):
 
 # Затем для Курса, и теперь мы можем использовать LessonSerializer
 class CourseSerializer(serializers.ModelSerializer):
-    lessons_count = serializers.IntegerField(source='lessons.count', read_only=True)
+    lessons_count = serializers.SerializerMethodField()
     # Добавляем вложенный список уроков
     lessons = LessonSerializer(many=True, read_only=True)
 
     class Meta:
         model = Course
         fields = ['id', 'title', 'preview', 'description', 'owner', 'lessons_count', 'lessons']
+
+    def get_lessons_count(self, obj):
+        return obj.lessons.count()
