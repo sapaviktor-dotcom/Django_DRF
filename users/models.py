@@ -1,6 +1,6 @@
 from django.contrib.auth.models import AbstractBaseUser, PermissionsMixin, BaseUserManager
 from django.db import models
-
+from django.utils import timezone
 
 class UserManager(BaseUserManager):
     def create_user(self, email, password=None, **extra_fields):
@@ -34,3 +34,39 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     def __str__(self):
         return self.email
+
+class Payment(models.Model):
+    class MethodChoices(models.TextChoices):
+        CASH = 'cash', 'Наличные'
+        TRANSFER = 'transfer', 'Перевод на счет'
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='payments',
+    )
+    payment_date = models.DateTimeField(default=timezone.now)
+    course = models.ForeignKey(
+        'materials.Course',
+        on_delete=models.SET_NULL,
+        null=True, blank=True,
+        related_name='payments',
+    )
+    lesson = models.ForeignKey(
+        'materials.Lesson',
+        on_delete=models.SET_NULL,
+        null=True, blank=True,
+        related_name='payments',
+    )
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    method = models.CharField(
+        max_length=20,
+        choices=MethodChoices.choices,
+        default=MethodChoices.CASH,
+    )
+
+    class Meta:
+        ordering = ['-payment_date']
+
+    def __str__(self):
+        return f'{self.user.email} — {self.amount} ({self.get_method_display()})'

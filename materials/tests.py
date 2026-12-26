@@ -48,6 +48,30 @@ class CourseLessonAPITest(APITestCase):
         self.assertEqual(resp.data["lessons_count"], 1)
         self.assertEqual(len(resp.data["lessons"]), 1)
 
+    def test_lessons_count_zero_for_empty_course(self):
+        resp = self.client.get(f"/materials/courses/{self.course.id}/")
+        self.assertEqual(resp.data["lessons_count"], 0)
+        self.assertEqual(resp.data["lessons"], [])
+
+    def test_lessons_count_matches_multiple_lessons(self):
+        Lesson.objects.create(title="Урок 1", description="", course=self.course)
+        Lesson.objects.create(title="Урок 2", description="", course=self.course)
+        Lesson.objects.create(title="Урок 3", description="", course=self.course)
+        resp = self.client.get(f"/materials/courses/{self.course.id}/")
+        self.assertEqual(resp.data["lessons_count"], 3)
+        self.assertEqual(len(resp.data["lessons"]), 3)
+        self.assertEqual(
+            {l["title"] for l in resp.data["lessons"]},
+            {"Урок 1", "Урок 2", "Урок 3"},
+        )
+
+    def test_lessons_count_is_serializer_method_field(self):
+        # Проверяем, что поле реально SerializerMethodField (по типу)
+        from .serializers import CourseSerializer
+        field = CourseSerializer().fields["lessons_count"]
+        from rest_framework.fields import SerializerMethodField
+        self.assertIsInstance(field, SerializerMethodField)
+
     def test_delete_lesson(self):
         lesson = Lesson.objects.create(
             title="Урок 1",
@@ -57,3 +81,18 @@ class CourseLessonAPITest(APITestCase):
         resp = self.client.delete(f"/materials/lessons/{lesson.id}/")
         self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(Lesson.objects.filter(id=lesson.id).exists())
+
+    def test_update_lesson(self):
+        lesson = Lesson.objects.create(
+            title="Старый урок",
+            description="",
+            course=self.course,
+        )
+        resp = self.client.patch(
+            f"/materials/lessons/{lesson.id}/",
+            {"title": "Новый урок"},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        lesson.refresh_from_db()
+        self.assertEqual(lesson.title, "Новый урок")
