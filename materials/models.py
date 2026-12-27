@@ -27,6 +27,12 @@ class Lesson(models.Model):
         on_delete=models.CASCADE,
         related_name='lessons'
     )
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True, blank=True,
+        related_name='lessons'
+    )
 
     def __str__(self):
         return self.title
