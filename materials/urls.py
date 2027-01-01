@@ -7,7 +7,7 @@ from .views import (
 )
 
 router = DefaultRouter()
-router.register(r'courses', CourseViewSet)
+router.register(r'courses', CourseViewSet, basename='course')
 
 urlpatterns = router.urls + [
     path('lessons/', LessonListCreateView.as_view(), name='lesson-list'),

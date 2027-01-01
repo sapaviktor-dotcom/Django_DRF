@@ -12,30 +12,69 @@ class UserAPITest(APITestCase):
     def setUp(self):
         self.user = User.objects.create_user(
             email="test@example.com",
-            password="secret123",
+            password="Str0ngPass!123",
             city="Москва",
         )
+        self.client.force_authenticate(user=self.user)
 
-    def test_create_user(self):
+    def test_register_user(self):
+        self.client.force_authenticate(user=None)
         resp = self.client.post(
-            "/users/",
+            "/users/register/",
             {
                 "email": "new@example.com",
-                "password": "password123",
+                "password": "Str0ngPass!123",
+                "password2": "Str0ngPass!123",
                 "city": "Казань",
             },
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
-        self.assertNotIn("password", resp.data)
         self.assertTrue(User.objects.filter(email="new@example.com").exists())
 
-    def test_retrieve_user(self):
+    def test_register_duplicate_email(self):
+        self.client.force_authenticate(user=None)
+        resp = self.client.post(
+            "/users/register/",
+            {
+                "email": "test@example.com",
+                "password": "Str0ngPass!123",
+                "password2": "Str0ngPass!123",
+            },
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_register_password_mismatch(self):
+        self.client.force_authenticate(user=None)
+        resp = self.client.post(
+            "/users/register/",
+            {
+                "email": "new2@example.com",
+                "password": "Str0ngPass!123",
+                "password2": "OtherPass!123",
+            },
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_retrieve_own_profile(self):
         resp = self.client.get(f"/users/{self.user.id}/")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(resp.data["email"], "test@example.com")
+        self.assertIn("payments", resp.data)
 
-    def test_update_user(self):
+    def test_retrieve_foreign_profile_public_only(self):
+        other = User.objects.create_user(
+            email="other@example.com", password="Str0ngPass!123", city="Казань"
+        )
+        resp = self.client.get(f"/users/{other.id}/")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data["email"], "other@example.com")
+        self.assertNotIn("payments", resp.data)
+        self.assertNotIn("password", resp.data)
+
+    def test_update_own_profile(self):
         resp = self.client.patch(
             f"/users/{self.user.id}/",
             {"city": "Санкт-Петербург"},
@@ -45,23 +84,38 @@ class UserAPITest(APITestCase):
         self.user.refresh_from_db()
         self.assertEqual(self.user.city, "Санкт-Петербург")
 
-    def test_delete_user(self):
+    def test_cannot_update_foreign_profile(self):
+        other = User.objects.create_user(
+            email="other2@example.com", password="Str0ngPass!123"
+        )
+        resp = self.client.patch(
+            f"/users/{other.id}/",
+            {"city": "Псков"},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_delete_own_profile(self):
         resp = self.client.delete(f"/users/{self.user.id}/")
         self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(User.objects.filter(id=self.user.id).exists())
+
+    def test_unauthorized_access_denied(self):
+        self.client.force_authenticate(user=None)
+        resp = self.client.get(f"/users/{self.user.id}/")
+        self.assertEqual(resp.status_code, status.HTTP_401_UNAUTHORIZED)
 
 
 class PaymentAPITest(APITestCase):
 
     def setUp(self):
         self.user = User.objects.create_user(
-            email="payer@example.com",
-            password="secret123",
+            email="payer@example.com", password="Str0ngPass!123"
         )
         self.other_user = User.objects.create_user(
-            email="other@example.com",
-            password="secret123",
+            email="other@example.com", password="Str0ngPass!123"
         )
+        self.client.force_authenticate(user=self.user)
 
         self.course = Course.objects.create(
             title="Курс для платежа",
@@ -72,6 +126,7 @@ class PaymentAPITest(APITestCase):
             title="Урок для платежа",
             description="Описание",
             course=self.course,
+            owner=self.user,
         )
 
         now = timezone.now()
@@ -167,7 +222,14 @@ class PaymentAPITest(APITestCase):
             {self.payment_course_transfer.id, self.payment_lesson_cash.id},
         )
 
-    def test_user_without_payments_has_empty_history(self):
-        resp = self.client.get(f"/users/{self.other_user.id}/")
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["payments"], [])
+    def test_payments_read_only(self):
+        resp = self.client.post(
+            "/users/payments/",
+            {
+                "user": self.user.id,
+                "amount": "100.00",
+                "method": "cash",
+            },
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
