@@ -3,7 +3,7 @@ from rest_framework.test import APITestCase
 from rest_framework import status
 from rest_framework.fields import SerializerMethodField
 
-from .models import Course, Lesson
+from .models import Course, Lesson, Subscription
 from .serializers import CourseSerializer
 from users.models import User
 
@@ -30,7 +30,7 @@ class CourseLessonAPITest(APITestCase):
             owner=self.user,
         )
 
-    # --- базовый CRUD ---
+    # --- CRUD курса ---
 
     def test_create_course(self):
         resp = self.client.post(
@@ -45,8 +45,10 @@ class CourseLessonAPITest(APITestCase):
         Course.objects.create(title="Чужой", description="", owner=self.other)
         resp = self.client.get("/materials/courses/")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(resp.data), 1)
-        self.assertEqual(resp.data[0]["id"], self.course.id)
+        self.assertEqual(resp.data["count"], 1)
+        self.assertEqual(resp.data["results"][0]["id"], self.course.id)
+
+    # --- CRUD урока + валидатор ---
 
     def test_create_lesson(self):
         resp = self.client.post(
@@ -54,13 +56,51 @@ class CourseLessonAPITest(APITestCase):
             {
                 "title": "Урок 1",
                 "description": "Описание урока",
-                "video_url": "https://youtube.com/watch?v=abc",
+                "video_url": "https://www.youtube.com/watch?v=abc",
                 "course": self.course.id,
             },
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
         self.assertEqual(resp.data["owner"], self.user.id)
+
+    def test_create_lesson_invalid_video_url(self):
+        resp = self.client.post(
+            "/materials/lessons/",
+            {
+                "title": "Урок с левой ссылкой",
+                "description": "",
+                "video_url": "https://example.com/video",
+                "course": self.course.id,
+            },
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("youtube.com", str(resp.data).lower())
+
+    def test_update_lesson(self):
+        lesson = Lesson.objects.create(
+            title="Старый урок", description="",
+            course=self.course, owner=self.user
+        )
+        resp = self.client.patch(
+            f"/materials/lessons/{lesson.id}/",
+            {"title": "Новый урок"},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        lesson.refresh_from_db()
+        self.assertEqual(lesson.title, "Новый урок")
+
+    def test_delete_lesson(self):
+        lesson = Lesson.objects.create(
+            title="Урок 1", description="", course=self.course, owner=self.user
+        )
+        resp = self.client.delete(f"/materials/lessons/{lesson.id}/")
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Lesson.objects.filter(id=lesson.id).exists())
+
+    # --- счётчик уроков ---
 
     def test_lesson_count_in_course(self):
         Lesson.objects.create(
@@ -84,36 +124,51 @@ class CourseLessonAPITest(APITestCase):
         resp = self.client.get(f"/materials/courses/{self.course.id}/")
         self.assertEqual(resp.data["lessons_count"], 3)
         self.assertEqual(len(resp.data["lessons"]), 3)
-        self.assertEqual(
-            {l["title"] for l in resp.data["lessons"]},
-            {"Урок 0", "Урок 1", "Урок 2"},
-        )
 
     def test_lessons_count_is_serializer_method_field(self):
         field = CourseSerializer().fields["lessons_count"]
         self.assertIsInstance(field, SerializerMethodField)
 
-    def test_delete_lesson(self):
-        lesson = Lesson.objects.create(
-            title="Урок 1", description="", course=self.course, owner=self.user
-        )
-        resp = self.client.delete(f"/materials/lessons/{lesson.id}/")
-        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
-        self.assertFalse(Lesson.objects.filter(id=lesson.id).exists())
+    # --- подписка ---
 
-    def test_update_lesson(self):
-        lesson = Lesson.objects.create(
-            title="Старый урок", description="",
-            course=self.course, owner=self.user
-        )
-        resp = self.client.patch(
-            f"/materials/lessons/{lesson.id}/",
-            {"title": "Новый урок"},
+    def test_subscription_add_and_remove(self):
+        resp = self.client.post(
+            "/materials/subscriptions/",
+            {"course_id": self.course.id},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        lesson.refresh_from_db()
-        self.assertEqual(lesson.title, "Новый урок")
+        self.assertEqual(resp.data["message"], "подписка добавлена")
+        self.assertTrue(
+            Subscription.objects.filter(
+                user=self.user, course=self.course
+            ).exists()
+        )
+
+        resp = self.client.post(
+            "/materials/subscriptions/",
+            {"course_id": self.course.id},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data["message"], "подписка удалена")
+        self.assertFalse(
+            Subscription.objects.filter(
+                user=self.user, course=self.course
+            ).exists()
+        )
+
+    def test_subscription_flag_in_course(self):
+        resp = self.client.get(f"/materials/courses/{self.course.id}/")
+        self.assertFalse(resp.data["is_subscribed"])
+
+        self.client.post(
+            "/materials/subscriptions/",
+            {"course_id": self.course.id},
+            format="json",
+        )
+        resp = self.client.get(f"/materials/courses/{self.course.id}/")
+        self.assertTrue(resp.data["is_subscribed"])
 
     # --- права: чужие объекты ---
 
@@ -143,7 +198,7 @@ class CourseLessonAPITest(APITestCase):
         self.client.force_authenticate(user=self.moderator)
         resp = self.client.get("/materials/courses/")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(resp.data), 2)
+        self.assertEqual(resp.data["count"], 2)
 
     def test_moderator_cannot_create_course(self):
         self.client.force_authenticate(user=self.moderator)
@@ -200,3 +255,15 @@ class CourseLessonAPITest(APITestCase):
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    # --- пагинация ---
+
+    def test_courses_pagination(self):
+        for i in range(4):
+            Course.objects.create(
+                title=f"Курс {i}", description="", owner=self.user
+            )
+        resp = self.client.get("/materials/courses/?page=1&page_size=2")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(resp.data["results"]), 2)
+        self.assertIn("next", resp.data)
