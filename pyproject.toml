@@ -20,3 +20,7 @@ dependencies = [
 
 [tool.poetry]
 package-mode = false
+[dependency-groups]
+dev = [
+    "coverage (>=7.18.1,<8.0.0)"
+]
