@@ -29,6 +29,14 @@ class CourseLessonAPITest(APITestCase):
             description="Описание",
             owner=self.user,
         )
+        # Урок создаётся сразу в setUp — доступен во всех тестах
+        self.lesson = Lesson.objects.create(
+            title="Тестовый урок",
+            description="Описание урока",
+            video_url="https://www.youtube.com/watch?v=abc",
+            course=self.course,
+            owner=self.user,
+        )
 
     # --- CRUD курса ---
 
@@ -64,6 +72,13 @@ class CourseLessonAPITest(APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
         self.assertEqual(resp.data["owner"], self.user.id)
 
+    def test_retrieve_lesson(self):
+        """GET /materials/lessons/<id>/ — отдельный тест получения урока."""
+        resp = self.client.get(f"/materials/lessons/{self.lesson.id}/")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data["id"], self.lesson.id)
+        self.assertEqual(resp.data["title"], "Тестовый урок")
+
     def test_create_lesson_invalid_video_url(self):
         resp = self.client.post(
             "/materials/lessons/",
@@ -79,48 +94,42 @@ class CourseLessonAPITest(APITestCase):
         self.assertIn("youtube.com", str(resp.data).lower())
 
     def test_update_lesson(self):
-        lesson = Lesson.objects.create(
-            title="Старый урок", description="",
-            course=self.course, owner=self.user
-        )
         resp = self.client.patch(
-            f"/materials/lessons/{lesson.id}/",
+            f"/materials/lessons/{self.lesson.id}/",
             {"title": "Новый урок"},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        lesson.refresh_from_db()
-        self.assertEqual(lesson.title, "Новый урок")
+        self.lesson.refresh_from_db()
+        self.assertEqual(self.lesson.title, "Новый урок")
 
     def test_delete_lesson(self):
-        lesson = Lesson.objects.create(
-            title="Урок 1", description="", course=self.course, owner=self.user
-        )
-        resp = self.client.delete(f"/materials/lessons/{lesson.id}/")
+        resp = self.client.delete(f"/materials/lessons/{self.lesson.id}/")
         self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
-        self.assertFalse(Lesson.objects.filter(id=lesson.id).exists())
+        self.assertFalse(Lesson.objects.filter(id=self.lesson.id).exists())
 
     # --- счётчик уроков ---
 
     def test_lesson_count_in_course(self):
-        Lesson.objects.create(
-            title="Урок 1", description="", course=self.course, owner=self.user
-        )
         resp = self.client.get(f"/materials/courses/{self.course.id}/")
         self.assertEqual(resp.data["lessons_count"], 1)
         self.assertEqual(len(resp.data["lessons"]), 1)
 
     def test_lessons_count_zero_for_empty_course(self):
-        resp = self.client.get(f"/materials/courses/{self.course.id}/")
+        empty_course = Course.objects.create(
+            title="Пустой курс", description="", owner=self.user
+        )
+        resp = self.client.get(f"/materials/courses/{empty_course.id}/")
         self.assertEqual(resp.data["lessons_count"], 0)
         self.assertEqual(resp.data["lessons"], [])
 
     def test_lessons_count_matches_multiple_lessons(self):
-        for i in range(3):
+        for i in range(2):
             Lesson.objects.create(
-                title=f"Урок {i}", description="",
+                title=f"Доп. урок {i}", description="",
                 course=self.course, owner=self.user
             )
+        # В setUp уже есть один урок, плюс два новых = 3
         resp = self.client.get(f"/materials/courses/{self.course.id}/")
         self.assertEqual(resp.data["lessons_count"], 3)
         self.assertEqual(len(resp.data["lessons"]), 3)
@@ -158,6 +167,22 @@ class CourseLessonAPITest(APITestCase):
             ).exists()
         )
 
+    def test_subscription_without_course_id_returns_400(self):
+        resp = self.client.post(
+            "/materials/subscriptions/",
+            {},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_subscription_nonexistent_course_returns_404(self):
+        resp = self.client.post(
+            "/materials/subscriptions/",
+            {"course_id": 999999},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+
     def test_subscription_flag_in_course(self):
         resp = self.client.get(f"/materials/courses/{self.course.id}/")
         self.assertFalse(resp.data["is_subscribed"])
@@ -175,6 +200,11 @@ class CourseLessonAPITest(APITestCase):
     def test_other_user_cannot_see_foreign_course(self):
         self.client.force_authenticate(user=self.other)
         resp = self.client.get(f"/materials/courses/{self.course.id}/")
+        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_other_user_cannot_see_foreign_lesson(self):
+        self.client.force_authenticate(user=self.other)
+        resp = self.client.get(f"/materials/lessons/{self.lesson.id}/")
         self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
 
     def test_other_user_cannot_update_foreign_course(self):
@@ -233,11 +263,8 @@ class CourseLessonAPITest(APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_moderator_cannot_delete_lesson(self):
-        lesson = Lesson.objects.create(
-            title="Урок", description="", course=self.course, owner=self.user
-        )
         self.client.force_authenticate(user=self.moderator)
-        resp = self.client.delete(f"/materials/lessons/{lesson.id}/")
+        resp = self.client.delete(f"/materials/lessons/{self.lesson.id}/")
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
 
     # --- авторизация ---
